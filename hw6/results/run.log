@@ -1,0 +1,150 @@
+=== Connection and preflight ===
+ current_user | current_database | current_schema |                                                                                             version                                                                                              
+--------------+------------------+----------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ team17       | idp              | team17         | PostgreSQL 14.10 (Apache Cloudberry 2.2.0-incubating build 13d3c58eaa0) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit compiled on Nov  3 2026 15:36:21
+(1 row)
+
+ content | role | status |  hostname  
+---------+------+--------+------------
+      -1 | p    | u      | team-05-nn
+       0 | p    | u      | team-05-00
+       1 | p    | u      | team-05-01
+(3 rows)
+
+
+=== CSV checks ===
+CSV bytes: 7063247
+CSV records: 100000
+CSV revenue cents: 300438042
+Distinct pickup_at: 63586
+Missing values: 0
+Daily counts: {'2002-12-31': 2, '2009-01-01': 1, '2023-12-31': 10, '2024-01-01': 70495, '2024-01-02': 29491, '2024-01-03': 1}
+Outside January 2024: 13
+
+=== SQL pipeline (one transaction) ===
+=== 01: external table via gpfdist ===
+psql:sql/01_external.sql:14: NOTICE:  HEADER means that each one of the data files has a header row
+CREATE EXTERNAL TABLE
+psql:sql/01_external.sql:19: NOTICE:  HEADER means that each one of the data files has a header row
+External rows: 100000; revenue cents: 300438042
+=== 02: distributed internal table ===
+CREATE TABLE
+psql:sql/02_load.sql:14: NOTICE:  HEADER means that each one of the data files has a header row
+INSERT 0 100000
+Internal rows: 100000; revenue cents: 300438042; unique pickup_at: 63586
+ANALYZE
+                                               Table "team17.team17_kprozhkovaia_taxi"
+     Column      |            Type             | Collation | Nullable | Default | Storage | Compression | Stats target | Description 
+-----------------+-----------------------------+-----------+----------+---------+---------+-------------+--------------+-------------
+ pickup_day      | date                        |           |          |         | plain   |             |              | 
+ pickup_zone_id  | integer                     |           |          |         | plain   |             |              | 
+ passenger_count | numeric                     |           |          |         | main    |             |              | 
+ trip_distance   | numeric                     |           |          |         | main    |             |              | 
+ amount_cents    | bigint                      |           |          |         | plain   |             |              | 
+ vendor_id       | integer                     |           |          |         | plain   |             |              | 
+ pickup_at       | timestamp without time zone |           |          |         | plain   |             |              | 
+ dropoff_at      | timestamp without time zone |           |          |         | plain   |             |              | 
+Distributed by: (pickup_at)
+Access method: heap
+
+=== 03: distribution by physical segment ===
+ gp_segment_id | row_count |  pct   
+---------------+-----------+--------
+             0 |     50357 | 50.357
+             1 |     49643 | 49.643
+(2 rows)
+
+Segments: 2; skew ratio: 1.0144
+=== 04a: trips by day (all source dates) ===
+ pickup_day | trips |      revenue_usd       | avg_distance | avg_amount_usd 
+------------+-------+------------------------+--------------+----------------
+ 2002-12-31 |     2 | 0.00000000000000000000 |        0.630 |           0.00
+ 2009-01-01 |     1 |     9.4000000000000000 |        0.460 |           9.40
+ 2023-12-31 |    10 |   224.6200000000000000 |        2.601 |          22.46
+ 2024-01-01 | 70495 |   2142721.650000000000 |        4.227 |          30.40
+ 2024-01-02 | 29491 |    861406.750000000000 |        4.152 |          29.21
+ 2024-01-03 |     1 |    18.0000000000000000 |        1.410 |          18.00
+(6 rows)
+
+=== 04b: top 10 pickup zones in January 2024 (JOIN) ===
+ pickup_zone_id |  borough  |             zone             | trips | revenue_usd | avg_distance 
+----------------+-----------+------------------------------+-------+-------------+--------------
+            132 | Queens    | JFK Airport                  |  8035 |   620416.07 |       15.640
+            186 | Manhattan | Penn Station/Madison Sq West |  4302 |   102142.93 |        2.600
+            161 | Manhattan | Midtown Center               |  4072 |   103189.37 |        3.108
+            138 | Queens    | LaGuardia Airport            |  3878 |   238060.16 |        9.461
+            237 | Manhattan | Upper East Side South        |  3360 |    63214.83 |        2.164
+            162 | Manhattan | Midtown East                 |  3345 |    79597.89 |        2.745
+             48 | Manhattan | Clinton East                 |  3104 |    79110.28 |        3.147
+            236 | Manhattan | Upper East Side North        |  3092 |    61025.26 |        2.115
+            230 | Manhattan | Times Sq/Theatre District    |  3057 |    99239.31 |        4.544
+            170 | Manhattan | Murray Hill                  |  2943 |    69148.65 |        2.681
+(10 rows)
+
+=== JOIN coverage: all source dates ===
+ joined_rows | matched_rows | unmatched_rows 
+-------------+--------------+----------------
+      100000 |       100000 |              0
+(1 row)
+
+=== 04c: trips by pickup hour in January 2024 ===
+ pickup_hour | trips | revenue_usd 
+-------------+-------+-------------
+           0 |  6461 |   183096.58
+           1 |  6160 |   164619.64
+           2 |  5724 |   151186.67
+           3 |  4162 |   110833.64
+           4 |  2374 |    66176.15
+           5 |  1666 |    58387.85
+           6 |  2220 |    80819.82
+           7 |  3609 |   121684.48
+           8 |  4422 |   135254.29
+           9 |  5158 |   152539.21
+          10 |  6103 |   177706.11
+          11 |  7006 |   191713.68
+          12 |  7708 |   216602.92
+          13 |  6327 |   181359.49
+          14 |  3827 |   118056.82
+          15 |  3970 |   125852.29
+          16 |  4149 |   135526.82
+          17 |  3663 |   113704.87
+          18 |  3481 |   108007.52
+          19 |  3180 |   102771.84
+          20 |  2742 |    90195.38
+          21 |  2315 |    76370.47
+          22 |  2103 |    80945.42
+          23 |  1457 |    60734.44
+(24 rows)
+
+=== 05: daily mart (CTAS) ===
+SELECT 6
+ pickup_day | trip_count |      revenue_usd       |      avg_distance      
+------------+------------+------------------------+------------------------
+ 2002-12-31 |          2 | 0.00000000000000000000 | 0.63000000000000000000
+ 2009-01-01 |          1 |     9.4000000000000000 | 0.46000000000000000000
+ 2023-12-31 |         10 |   224.6200000000000000 |     2.6010000000000000
+ 2024-01-01 |      70495 |   2142721.650000000000 |     4.2265084048514079
+ 2024-01-02 |      29491 |    861406.750000000000 |     4.1522813739785019
+ 2024-01-03 |          1 |    18.0000000000000000 | 1.41000000000000000000
+(6 rows)
+
+=== 06: validate mart, statistics, sizes and cleanup ===
+Mart days: 6; trips: 100000; revenue USD: 3004380.42000000000000000000
+ANALYZE
+ANALYZE
+        table_name         |  bytes  |  size   
+---------------------------+---------+---------
+ team17_kprozhkovaia_daily |  163840 | 160 kB
+ team17_kprozhkovaia_taxi  | 8552448 | 8352 kB
+(2 rows)
+
+Total database bytes: 8716288
+DROP FOREIGN TABLE
+
+CSV removed: /srv/gpfdist/team17/team17_kprozhkovaia_taxi.csv
+ external_table_removed 
+------------------------
+ t
+(1 row)
+
+HW6_SUCCESS
