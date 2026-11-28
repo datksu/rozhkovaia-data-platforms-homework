@@ -1,71 +1,71 @@
-# HW6 — загрузка данных в Apache Cloudberry
+# HW6 — Data Loading into Apache Cloudberry
 
-Индивидуальная работа, команда 17. Префикс объектов: `team17_kprozhkovaia`.
+Individual assignment, team 17. Object name prefix: `team17_kprozhkovaia`.
 
-## Окружение
+## Environment
 
-Apache Cloudberry 2.2.0 (psql 14.10), координатор `team-05-nn`, два активных сегмента (`team-05-00`, `team-05-01`, content 0 и 1). Сервер загрузки `team-05-en`, gpfdist слушает порт 8081, корень `/srv/gpfdist`. База `idp`, пользователь и схема `team17`. Развёртывание СУБД не требуется.
+Apache Cloudberry 2.2.0 (psql 14.10), coordinator `team-05-nn`, and two active segments (`team-05-00`, `team-05-01`, content IDs 0 and 1). The data loading server is `team-05-en`; gpfdist listens on port 8081 and serves files from `/srv/gpfdist`. The database is `idp`, and both the database user and schema are `team17`. No database cluster deployment is required.
 
-## Запуск
+## Execution
 
-На локальной машине из каталога, содержащего `hw6/`:
+On the local machine, from the directory containing `hw6/`:
 
 ```bash
 scp -r hw6 team17@171.22.73.82:~/
 ssh team17@171.22.73.82
 ```
 
-На `team-05-en`:
+On `team-05-en`:
 
 ```bash
 cd ~/hw6
 bash run.sh
 ```
 
-Если psql не находит координатор:
+If psql cannot locate the coordinator:
 
 ```bash
 source /usr/cloudberry-db/cloudberry-env.sh
 PGHOST=team-05-nn bash run.sh
 ```
 
-Скрипт проверяет пользователя и БД, копирует исходный CSV только в `/srv/gpfdist/team17/team17_kprozhkovaia_taxi.csv`, проверяет его содержимое и последовательно выполняет SQL с `ON_ERROR_STOP=1` в одной транзакции. При ошибке транзакция откатывается, временный CSV, созданный текущим запуском, удаляется. При успешном завершении остаются только две внутренние таблицы. Лог сохраняется в `results/run.log`; маркер успешного выполнения — `HW6_SUCCESS`.
+The script verifies the database user and database, copies the source CSV exclusively to `/srv/gpfdist/team17/team17_kprozhkovaia_taxi.csv`, validates its contents, and executes the SQL scripts sequentially within a single transaction with `ON_ERROR_STOP=1`. If an error occurs, the transaction is rolled back and the temporary CSV created by the current run is removed. After successful completion, only the two internal tables remain. The execution log is saved to `results/run.log`; the success marker is `HW6_SUCCESS`.
 
-Скрипт не перезаписывает существующие целевые таблицы или временный файл. Для намеренного повторного запуска после успешного выполнения необходимо сначала вручную удалить только собственные итоговые таблицы (это удалит результаты прошлой загрузки):
+The script does not overwrite existing target tables or the temporary file. To intentionally rerun the pipeline after successful completion, manually drop only your own output tables first (this deletes the results of the previous load):
 
 ```sql
 DROP TABLE team17.team17_kprozhkovaia_daily;
 DROP TABLE team17.team17_kprozhkovaia_taxi;
 ```
 
-Не удалять общий CSV и не изменять другие схемы. Не запускать одновременно несколько копий скрипта.
+Do not delete the shared CSV or modify other schemas. Do not run multiple instances of the script concurrently.
 
-## Этапы
+## Pipeline Steps
 
-| Файл | Действие |
+| File | Purpose |
 |---|---|
-| `check_csv.py` | Проверка заголовка, числа записей, пропусков, дат и контрольной суммы выручки |
-| `sql/01_external.sql` | Внешняя таблица `team17_kprozhkovaia_ext` через gpfdist, проверка чтения |
-| `sql/02_load.sql` | Создание внутренней таблицы `team17_kprozhkovaia_taxi`, INSERT SELECT, проверка числа строк и суммы |
-| `sql/03_distribution.sql` | Число и доля строк на каждом сегменте, проверка skew ratio ≤ 2 |
-| `sql/04_analytics.sql` | Аналитика по дням, топ зон посадки с JOIN `public.taxi_zones`, проверка покрытия JOIN, поездки по часам |
-| `sql/05_daily.sql` | CTAS: `team17_kprozhkovaia_daily`, число поездок, выручка в USD, средняя дистанция по датам |
-| `sql/06_validate_cleanup.sql` | Проверка итогов витрины, ANALYZE, размер данных по сегментам через gp_toolkit, DROP EXTERNAL TABLE |
-| `run.sh` | Автоматическое выполнение, удаление временного CSV и логирование |
+| `check_csv.py` | Validate the header, record count, missing values, dates, and revenue checksum |
+| `sql/01_external.sql` | Create the external table `team17_kprozhkovaia_ext` via gpfdist and verify that the data can be read |
+| `sql/02_load.sql` | Create the internal table `team17_kprozhkovaia_taxi`, load data using INSERT SELECT, and validate the row count and total amount |
+| `sql/03_distribution.sql` | Calculate the number and percentage of rows on each segment and verify that the skew ratio is ≤ 2 |
+| `sql/04_analytics.sql` | Daily analytics, top pickup zones with a JOIN to `public.taxi_zones`, JOIN coverage validation, and trips by hour |
+| `sql/05_daily.sql` | CTAS: create `team17_kprozhkovaia_daily` with the trip count, revenue in USD, and average trip distance by date |
+| `sql/06_validate_cleanup.sql` | Validate the data mart totals, run ANALYZE, measure data size across segments via gp_toolkit, and execute DROP EXTERNAL TABLE |
+| `run.sh` | Automated execution, temporary CSV removal, and logging |
 
-## Выбор ключа дистрибуции
+## Distribution Key Selection
 
-Внутренняя таблица распределяется по `pickup_at` (`DISTRIBUTED BY (pickup_at)`). В исходных 100 000 строках имеется 63 586 уникальных значений времени посадки, пропусков нет. Высокая кардинальность снижает риск перекоса по сравнению с `pickup_day` (6 значений), `pickup_zone_id` (226) и `vendor_id` (2). Распределение по `pickup_zone_id` могло бы облегчить соединение со справочником, распределённым по `location_id`, но приоритетом выбран баланс сегментов. Его проверяем непосредственно: `MAX(n) / MIN(n)` по числу строк на сегментах 0 и 1. Для небольшой дневной витрины используется ключ `pickup_day`.
+The internal table is distributed by `pickup_at` (`DISTRIBUTED BY (pickup_at)`). The 100,000 source records contain 63,586 distinct pickup timestamps and no missing values in this column. High cardinality reduces the risk of data skew compared with `pickup_day` (6 distinct values), `pickup_zone_id` (226), and `vendor_id` (2). Distribution by `pickup_zone_id` could facilitate the join with the lookup table, which is distributed by `location_id`, but balancing the data across segments was prioritized. Distribution balance is verified directly using `MAX(n) / MIN(n)`, where `n` is the row count on segments 0 and 1. The small daily data mart uses `pickup_day` as its distribution key.
 
-## Фактический предварительный анализ (28.11.2026)
+## Preliminary Data Analysis (2026-11-28)
 
-- Размер исходного CSV: 7 063 247 байт; 100 001 физическая строка с заголовком; 100 000 записей.
-- 8 столбцов, пропусков не обнаружено; `passenger_count` содержит значения вида `1.0`, поэтому тип NUMERIC.
-- Общая сумма `amount_cents`: 300 438 042 цента (3 004 380.42 USD). Это сумма исходного поля, а не оценка чистой прибыли.
-- Справочник `public.taxi_zones`: 265 строк, 265 уникальных `location_id`, 0 NULL в ключе.
-- Исходные данные содержат 13 записей вне января 2024 года. Их сохраняем в основной таблице и витрине для полного соответствия CSV; в аналитике по зонам и часам используем фильтр на январь 2024.
+- Source CSV size: 7 063 247 bytes; 100 001 physical lines including the header; 100 000 records.
+- 8 columns, with no missing values detected; `passenger_count` contains values such as `1.0`, so the NUMERIC type is used.
+- Total `amount_cents`: 300 438 042 cents (3 004 380.42 USD). This is the sum of the source field, not an estimate of net profit.
+- Lookup table `public.taxi_zones`: 265 rows, 265 distinct `location_id` values, and 0 NULL values in the key.
+- The source data contain 13 records outside January 2024. These records are retained in the main table and the data mart to ensure complete consistency with the CSV. The pickup zone and hourly analyses are restricted to January 2024.
 
-| Дата | Строк |
+| Date | Rows |
 |---|---:|
 | 2002-12-31 | 2 |
 | 2009-01-01 | 1 |
@@ -74,31 +74,31 @@ DROP TABLE team17.team17_kprozhkovaia_taxi;
 | 2024-01-02 | 29491 |
 | 2024-01-03 | 1 |
 
-## Результаты выполнения и самопроверка (28.11.2026)
+## Execution Results and Validation (2026-11-28)
 
-Полный запуск `bash run.sh` на `team-05-en` завершился с маркером `HW6_SUCCESS`. SQL-пайплайн успешно выполнился в одной транзакции. Все результаты ниже получены из фактического вывода скрипта.
+The full execution of `bash run.sh` on `team-05-en` completed with the `HW6_SUCCESS` marker. The SQL pipeline was successfully executed within a single transaction. All results below are taken from the actual script output.
 
-| Проверка | Фактический результат |
+| Validation | Actual result |
 |---|---:|
-| Пользователь / БД / схема | `team17` / `idp` / `team17` |
-| Строк в CSV (без заголовка) | 100 000 |
-| Строк во внешней таблице | 100 000 |
-| Строк во внутренней таблице | 100 000 |
-| Сумма `amount_cents` в CSV и обеих таблицах | 300 438 042 |
-| Уникальных значений `pickup_at` | 63 586 |
-| Строк на сегменте 0 | 50 357 (50.357%) |
-| Строк на сегменте 1 | 49 643 (49.643%) |
-| Коэффициент перекоса | 1.0144 (≤ 2) |
-| Сопоставленных строк при JOIN | 100 000 |
-| Несопоставленных строк | 0 |
-| Дат в витрине | 6 |
-| Сумма поездок в витрине | 100 000 |
-| Сумма выручки в витрине | 3 004 380.42 USD |
-| ANALYZE | Выполнен для обеих внутренних таблиц |
-| Внешняя таблица | Удалена (`external_table_removed = t`) |
-| Временный CSV | Удалён |
+| User / database / schema | `team17` / `idp` / `team17` |
+| CSV records (excluding header) | 100 000 |
+| External table row count | 100 000 |
+| Internal table row count | 100 000 |
+| Total `amount_cents` in the CSV and both tables | 300 438 042 |
+| Distinct `pickup_at` values | 63 586 |
+| Rows on segment 0 | 50 357 (50.357%) |
+| Rows on segment 1 | 49 643 (49.643%) |
+| Skew ratio | 1.0144 (≤ 2) |
+| Matched rows in the JOIN | 100 000 |
+| Unmatched rows | 0 |
+| Dates in the data mart | 6 |
+| Total trip count in the data mart | 100 000 |
+| Total revenue in the data mart | 3 004 380.42 USD |
+| ANALYZE | Completed for both internal tables |
+| External table | Dropped (`external_table_removed = t`) |
+| Temporary CSV | Removed |
 
-Распределение проверено запросом:
+Data distribution was verified using the following query:
 
 ```sql
 SELECT gp_segment_id, COUNT(*) AS row_count
@@ -107,24 +107,24 @@ GROUP BY gp_segment_id
 ORDER BY gp_segment_id;
 ```
 
-Отношение максимального числа строк к минимальному: 50357 / 49643 ≈ 1.0144. Разница — 714 строк; распределение практически равномерное. Оба сегмента содержат данные.
+The ratio of the maximum to the minimum row count is 50357 / 49643 ≈ 1.0144. The difference is 714 rows, indicating an almost uniform distribution. Both segments contain data.
 
-### Размер данных
+### Data Size
 
-Размеры таблиц получены через `gp_toolkit.gp_size_of_table_disk` (сумма размера данных, TOAST и дополнительных объектов). Это размер двух таблиц работы, а не всей общей БД `idp`.
+Table sizes were obtained using `gp_toolkit.gp_size_of_table_disk` (the combined size of data, TOAST, and auxiliary objects). These figures refer to the two tables created for this assignment, not the entire shared `idp` database.
 
-| Объект | Байты | MiB |
+| Object | Bytes | MiB |
 |---|---:|---:|
-| Исходный CSV | 7 063 247 | 6.74 |
+| Source CSV | 7 063 247 | 6.74 |
 | `team17_kprozhkovaia_taxi` | 8 552 448 | 8.16 |
 | `team17_kprozhkovaia_daily` | 163 840 | 0.16 |
-| Всего в БД | 8 716 288 | 8.31 |
+| Total in the database | 8 716 288 | 8.31 |
 
-Размер значительно ниже рекомендуемых 500 МБ и предельного 1 ГБ.
+The total size is well below the recommended 500 MB and the maximum limit of 1 GB.
 
-### Аналитический запрос 1: поездки по дням и дневная витрина
+### Analytical Query 1: Trips by Day and Daily Data Mart
 
-| Дата | Поездки | Выручка, USD | Средняя дистанция | Средняя сумма поездки, USD |
+| Date | Trips | Revenue, USD | Average trip distance | Average trip amount, USD |
 |---|---:|---:|---:|---:|
 | 2002-12-31 | 2 | 0.00 | 0.630 | 0.00 |
 | 2009-01-01 | 1 | 9.40 | 0.460 | 9.40 |
@@ -132,15 +132,15 @@ ORDER BY gp_segment_id;
 | 2024-01-01 | 70 495 | 2 142 721.65 | 4.227 | 30.40 |
 | 2024-01-02 | 29 491 | 861 406.75 | 4.152 | 29.21 |
 | 2024-01-03 | 1 | 18.00 | 1.410 | 18.00 |
-| Всего | 100 000 | 3 004 380.42 | — | — |
+| Total | 100 000 | 3 004 380.42 | — | — |
 
-Наибольшее число поездок в данной выборке приходится на 1 января 2024 года (70 495). Дневная витрина создана через CTAS с `GROUP BY pickup_day` и содержит шесть дат, включая три даты вне января 2024. Суммарное число поездок и выручка совпадают с исходными данными. Дистанции в таблице выше округлены только для представления; в витрине сохраняется результат `AVG(trip_distance)` без этого округления.
+January 1, 2024 accounts for the largest number of trips in the sample (70 495). The daily data mart was created using CTAS with `GROUP BY pickup_day` and contains six dates, including three outside January 2024. The total trip count and revenue match the source data. The distances shown above are rounded for presentation only; the data mart stores the result of `AVG(trip_distance)` without this rounding.
 
-### Аналитический запрос 2: топ-10 зон посадки (JOIN)
+### Analytical Query 2: Top 10 Pickup Zones (JOIN)
 
-Фильтр по январю 2024 года; соединение `pickup_zone_id = location_id` со справочником `public.taxi_zones`.
+The data are filtered to January 2024 and joined with the `public.taxi_zones` lookup table using `pickup_zone_id = location_id`.
 
-| ID | Район | Зона | Поездки | Выручка, USD | Средняя дистанция |
+| ID | Borough | Zone | Trips | Revenue, USD | Average trip distance |
 |---:|---|---|---:|---:|---:|
 | 132 | Queens | JFK Airport | 8035 | 620416.07 | 15.640 |
 | 186 | Manhattan | Penn Station/Madison Sq West | 4302 | 102142.93 | 2.600 |
@@ -153,13 +153,13 @@ ORDER BY gp_segment_id;
 | 230 | Manhattan | Times Sq/Theatre District | 3057 | 99239.31 | 4.544 |
 | 170 | Manhattan | Murray Hill | 2943 | 69148.65 | 2.681 |
 
-JFK Airport лидирует по числу поездок среди зон посадки. Для JFK и LaGuardia средние дистанции выше, чем для остальных зон в топ-10. Дополнительная проверка JOIN на всех исходных датах подтвердила 100 000 сопоставленных записей и отсутствие несопоставленных записей.
+JFK Airport ranks first among pickup zones by trip count. JFK and LaGuardia have longer average trip distances than the other zones in the top 10. An additional JOIN coverage check across all source dates confirmed 100 000 matched records and no unmatched records.
 
-### Аналитический запрос 3: поездки по часу посадки
+### Analytical Query 3: Trips by Pickup Hour
 
-Фильтр по январю 2024 года.
+The data are filtered to January 2024.
 
-| Час | Поездки | Выручка, USD |
+| Hour | Trips | Revenue, USD |
 |---:|---:|---:|
 | 00 | 6461 | 183096.58 |
 | 01 | 6160 | 164619.64 |
@@ -186,13 +186,13 @@ JFK Airport лидирует по числу поездок среди зон п
 | 22 | 2103 | 80945.42 |
 | 23 | 1457 | 60734.44 |
 
-Максимум числа поездок наблюдается в 12:00–12:59 (7 708), минимум — в 23:00–23:59 (1 457). Также заметна активность в первые часы суток. Выборка почти целиком состоит из поездок за 1–2 января, поэтому результаты нельзя интерпретировать как типичный профиль всего месяца.
+The highest trip count is observed between 12:00 and 12:59 (7 708), and the lowest between 23:00 and 23:59 (1 457). Activity is also relatively high during the first few hours of the day. The sample consists almost entirely of trips on January 1–2, so the results cannot be interpreted as a typical hourly pattern for the entire month.
 
-### Состояние после завершения
+### Final State and Cleanup
 
-В схеме `team17` сохраняются две внутренние таблицы: `team17_kprozhkovaia_taxi` и `team17_kprozhkovaia_daily`. Выполнен `ANALYZE` каждой. Внешняя таблица удалена командой `DROP EXTERNAL TABLE` (Cloudberry выводит `DROP FOREIGN TABLE`), после чего скрипт подтвердил её отсутствие. Временный CSV удалён из каталога команды; общий исходный файл не изменялся.
+Two internal tables remain in the `team17` schema: `team17_kprozhkovaia_taxi` and `team17_kprozhkovaia_daily`. Both tables have been analyzed using `ANALYZE`. The external table was removed using `DROP EXTERNAL TABLE` (Cloudberry reports `DROP FOREIGN TABLE`), and the script subsequently confirmed its absence. The temporary CSV was removed from the team directory; the shared source file was not modified.
 
-Для проверки без повторной загрузки на `team-05-en`:
+To verify the results without reloading the data, run the following commands on `team-05-en`:
 
 ```bash
 psql -U team17 -d idp -c 'SELECT COUNT(*) FROM team17.team17_kprozhkovaia_taxi;'
@@ -202,7 +202,7 @@ psql -U team17 -d idp -c "SELECT to_regclass('team17.team17_kprozhkovaia_ext') I
 test ! -e /srv/gpfdist/team17/team17_kprozhkovaia_taxi.csv && echo 'CSV removed'
 ```
 
-## Документация
+## Documentation
 
 - https://cloudberry.apache.org/docs/data-loading/load-data-using-gpfdist/
 - https://cloudberry.apache.org/docs/sql-stmts/create-external-table/
