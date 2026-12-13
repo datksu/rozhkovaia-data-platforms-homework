@@ -1,0 +1,14 @@
+Dashboard: user_kprozhkovaia
+ID: 1
+UUID: b54a3afb-abb4-4815-aaac-11148032e427
+Published: False
+Dataset: ksenia_rozhkovaia
+Charts: 8
+Total Trips - индикатор | big_number_total
+Total Revenue - индикатор | big_number_total
+Avg Check - индикатор | big_number_total
+Mean Distance - индикатор | big_number_total
+Trips By Hour | echarts_timeseries_line
+Top 10 Pickup Zones | echarts_timeseries_bar
+Trips by Borough | pie
+Fare Distribution | histogram_v2

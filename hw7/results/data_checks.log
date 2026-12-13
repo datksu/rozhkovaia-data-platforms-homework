@@ -1,0 +1,125 @@
+Raw CSV bytes: 7063247
+BEGIN
+=== Connection ===
+ current_user | current_database | current_schema 
+--------------+------------------+----------------
+ team17       | idp              | team17
+(1 row)
+
+ content | role | status |  hostname  
+---------+------+--------+------------
+      -1 | p    | u      | team-05-nn
+       0 | p    | u      | team-05-00
+       1 | p    | u      | team-05-01
+(3 rows)
+
+=== HW6 source table ===
+ raw_rows | unique_pickup_at | raw_revenue_usd 
+----------+------------------+-----------------
+   100000 |            63586 |      3004380.42
+(1 row)
+
+=== Physical distribution ===
+ gp_segment_id | rows  |  pct   
+---------------+-------+--------
+             0 | 50357 | 50.357
+             1 | 49643 | 49.643
+(2 rows)
+
+ skew_ratio 
+------------
+     1.0144
+(1 row)
+
+=== Database sizes ===
+ table_name |  bytes  
+------------+---------
+ taxi       | 8749056
+ daily      |  163840
+(2 rows)
+
+=== Reference coverage ===
+ joined_rows | matched_rows 
+-------------+--------------
+      100000 |       100000
+(1 row)
+
+=== Dashboard KPI ===
+ trips | revenue_usd | avg_check_usd | avg_distance 
+-------+-------------+---------------+--------------
+ 95758 |  2945622.36 |         30.76 |         4.27
+(1 row)
+
+=== Daily counts ===
+ pickup_day | trips | revenue_usd 
+------------+-------+-------------
+ 2024-01-01 | 67416 |  2104343.01
+ 2024-01-02 | 28341 |   841261.35
+ 2024-01-03 |     1 |       18.00
+(3 rows)
+
+=== Trips by hour ===
+ pickup_hour | trips 
+-------------+-------
+           0 |  6208
+           1 |  5898
+           2 |  5428
+           3 |  3940
+           4 |  2210
+           5 |  1549
+           6 |  2105
+           7 |  3453
+           8 |  4230
+           9 |  4983
+          10 |  5871
+          11 |  6747
+          12 |  7425
+          13 |  6112
+          14 |  3676
+          15 |  3819
+          16 |  3971
+          17 |  3524
+          18 |  3341
+          19 |  3055
+          20 |  2641
+          21 |  2204
+          22 |  2000
+          23 |  1368
+(24 rows)
+
+=== Top 10 zones ===
+             zone             | trips 
+------------------------------+-------
+ JFK Airport                  |  7628
+ Penn Station/Madison Sq West |  4160
+ Midtown Center               |  3899
+ LaGuardia Airport            |  3788
+ Upper East Side South        |  3252
+ Midtown East                 |  3239
+ Upper East Side North        |  3010
+ Clinton East                 |  2969
+ Times Sq/Theatre District    |  2920
+ Lincoln Square East          |  2867
+(10 rows)
+
+=== Trips by borough ===
+    borough    | trips 
+---------------+-------
+ Manhattan     | 81557
+ Queens        | 12724
+ Brooklyn      |   955
+ Unknown       |   339
+ Bronx         |   143
+               |    33
+ EWR           |     5
+ Staten Island |     2
+(8 rows)
+
+=== Fare distribution: range ===
+        min_usd         |       max_usd        
+------------------------+----------------------
+ 1.00000000000000000000 | 821.0000000000000000
+(1 row)
+
+ROLLBACK
+HW7_DATA_CHECKS_OK
